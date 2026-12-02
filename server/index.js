@@ -4,9 +4,11 @@
 // phone-music 服务器:一个进程,零依赖(只要 Node ≥18 和 ffmpeg/ffprobe)。
 //
 // 播放端(手机网页 / App)用的:
-//   GET  /api/music/pending?call_id=&ms=seq:state   每 2.5 秒问一次:心跳 + 回报状态 + 拿最新指令
+//   GET  /api/music/pending?call_id=&ms=seq:state[&bs=seq:state]   每 2.5 秒问一次:心跳 + 回报状态 + 拿最新指令
+//                                                   (bs = 底下那一轨的状态;带了 = 这个播放端会放第二轨)
 //   POST /api/music/end?call_id=                    挂断
 //   GET  /media/library/<id>.mp3                    曲库里的歌(支持 Range)
+//   GET  /media/noise/<id>.flac                     白噪音架子(npm run noise 做的无缝循环段,支持 Range)
 //   GET  /api/qq/<mid>.mp3、/api/ne/<id>.mp3        音源缓存里的歌(放到才下,支持 Range)
 // AI 用的:
 //   GET  /api/tool                                  工具定义(name / description / input_schema,可直接给 function calling)
@@ -28,6 +30,7 @@ const { createChannel } = require("./channel.js");
 const { createLibrary, cleanText, titleFromName, MAX_BYTES } = require("./library.js");
 const { createPlaylists } = require("./playlists.js");
 const { createTool } = require("./tool.js");
+const { createNoise } = require("./noise.js");
 
 function tryRequire(p) {
   try { return require(p); } catch (e) { if (e.code === "MODULE_NOT_FOUND" && String(e.message).includes(p.replace(/^\.\//, ""))) return null; throw e; }
@@ -52,10 +55,11 @@ function createApp(cfg, opts) {
       sources.netease = neMod.createNetease(Object.assign({ urlPrefix: "/api/ne/", log }, cfg.netease));
     }
   }
-  const tool = createTool({ cfg, channel, library, playlists, sources });
+  const noise = createNoise(cfg);
+  const tool = createTool({ cfg, channel, library, playlists, sources, noise });
 
   const WEB = path.join(cfg.root, "web");
-  const MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".mp3": "audio/mpeg", ".m4a": "audio/mp4" };
+  const MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".flac": "audio/flac" };
 
   function safeEq(a, b) {
     const x = Buffer.from(String(a || "")), y = Buffer.from(String(b || ""));
@@ -140,7 +144,7 @@ function createApp(cfg, opts) {
 
     // ── 播放端 ──
     if (p === "/api/music/pending" && req.method === "GET") {
-      const out = channel.poll(url.searchParams.get("call_id"), url.searchParams.get("ms"));
+      const out = channel.poll(url.searchParams.get("call_id"), url.searchParams.get("ms"), url.searchParams.get("bs"));
       if (!out) return json(res, 400, { error: "call_id 不对(4~80 个字母数字)" });
       return json(res, 200, out);
     }
@@ -152,6 +156,11 @@ function createApp(cfg, opts) {
       const f = library.fileForName(m[1]);
       if (!f) return json(res, 404, { error: "曲库里没有这首" });
       return sendFile(req, res, f, MIME[path.extname(f)] || "application/octet-stream");
+    }
+    if ((m = /^\/media\/noise\/([^/]+)$/.exec(p)) && (req.method === "GET" || req.method === "HEAD")) {
+      const f = noise.fileForName(m[1]);
+      if (!f) return json(res, 404, { error: "白噪音架子上没有这条" });
+      return sendFile(req, res, f, MIME[".flac"]);
     }
     if ((m = /^\/api\/(qq|ne)\/([^/]+)$/.exec(p)) && (req.method === "GET" || req.method === "HEAD")) {
       const s = sources[m[1] === "qq" ? "qq" : "netease"];
@@ -204,7 +213,7 @@ function createApp(cfg, opts) {
   const server = http.createServer((req, res) => {
     handle(req, res).catch((e) => { try { fail(res, e); } catch (_) {} });
   });
-  return { server, channel, library, playlists, tool, sources };
+  return { server, channel, library, playlists, tool, sources, noise };
 }
 
 if (require.main === module) {
@@ -213,6 +222,8 @@ if (require.main === module) {
   app.server.listen(cfg.port, cfg.host, () => {
     console.log("phone-music 在 http://" + cfg.host + ":" + cfg.port + " 上跑起来了");
     console.log("  音源:" + (Object.keys(app.sources).join(" / ") || "没开(只放曲库)"));
+    const nn = app.noise.list().length;
+    console.log("  白噪音架子:" + (nn ? nn + " 种" : "空的(跑一次 npm run noise 就有)"));
     if (cfg.tokenCreated) console.log("  第一次启动,生成了访问口令,存在 " + path.join(cfg.dataDir, "token.txt") + "(页面和 MCP 都要用)");
   });
 }

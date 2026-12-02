@@ -1,5 +1,6 @@
 import Foundation
 import AVFoundation
+import CryptoKit
 import os
 
 /// 电话里放歌 · iOS 原生版(参考实现)。和 web/phone-music-player.js 是同一套规矩:
@@ -17,11 +18,23 @@ import os
 ///   4. 识别出用户的一句话:music.userSaid(text);屏幕按钮:music.userAction("pause" / "resume" / "stop")
 ///   5. 挂断:music.reset()
 /// 下载歌要带口令:设好 baseURL 和 token(或者自己给 makeRequest)。
+///
+/// 两轨(可选):再建一个 CallMusic(lane: .bed),垫在底下(AI 调 phone_music 时写 layer=bed,多半是白噪音)。
+///   两个各自一个 player → mixer,接在同一个引擎上,同时响。问服务器时多带 bs=bed.reportState(带了服务器才知道你会放第二轨),
+///   回来的 json["bed"] 交给 bed.handle(_:);tick 两个都调;识别出的话改用 CallMusic.userSaid(text, main: music, bed: bed)。
+///   底下那轨不一样的地方:有人说话只压到六成、起落都慢;暂停了不会自己回来(只认按钮 /「继续」);
+///   单曲又定了时长 = 整段读进内存用 .loops 无缝绕(服务器白噪音架子里的是剪好的 FLAC 循环段,没有编码器补的静音);
+///   白噪音架子的文件(/media/noise/…)存进 Caches/phone-music-noise,下一通不用再下。
 @MainActor
 final class CallMusic {
     struct Track { let title: String; let url: String }
+    enum Lane: String { case main, bed }
+    let lane: Lane
+    init(lane: Lane = .main) { self.lane = lane }
+    private var isBed: Bool { lane == .bed }
+    private var loopBuf: AVAudioPCMBuffer?   // 底下那轨无缝绕的那一段(读进内存的整首)
 
-    /// 状态变了(给界面用):["type":"music","state":"playing|paused|idle","title":…,"pos":…,"dur":…]
+    /// 状态变了(给界面用):["type":"music"(底下那轨是 "bed"),"state":"playing|paused|idle","title":…,"pos":…,"dur":…]
     var onEvent: (([String: Any]) -> Void)?
     /// 要提示用户的一句话(「音乐没放出来」「音乐停了」)
     var onNote: ((String) -> Void)?
@@ -72,6 +85,8 @@ final class CallMusic {
     private var attached: Bool { player.engine != nil && mixer.engine != nil }
     private func setVol(_ v: Float) { if attached { mixer.outputVolume = v } }
     var reportState: String { "\(seqDone):\(state)" }
+    /// 底下那轨、单曲、定了时长 → 无缝绕
+    private var loopMode: Bool { isBed && list.count == 1 && deadline != nil }
 
     // MARK: 接到引擎上(每次引擎重搭都来一次)
 
@@ -93,6 +108,11 @@ final class CallMusic {
     /// 引擎重搭好了:从原处接着放
     func resumeAfterRebuild() {
         if on { playTrack(from: heldPos) }
+        else if paused, let buf = loopBuf, let e = engine {   // 底下那轨无缝绕的:从头排好,等用户点继续
+            e.connect(player, to: mixer, format: buf.format)
+            player.scheduleBuffer(buf, at: nil, options: [.loops], completionHandler: nil)
+            trackStart = 0
+        }
         else if paused, let f = file, let e = engine {   // 暂停着的:排好位置,等用户说继续
             e.connect(player, to: mixer, format: f.processingFormat)
             schedule(f, from: heldPos, token: token_)
@@ -102,8 +122,9 @@ final class CallMusic {
     func reset() {
         stop(nil, quiet: true)
         seqDone = 0; state = "idle"
-        for (_, u) in cache { try? FileManager.default.removeItem(at: u) }
+        for (_, u) in cache where !Self.isKept(u) { try? FileManager.default.removeItem(at: u) }
         cache = [:]
+        loopBuf = nil
     }
 
     // MARK: 指令
@@ -149,10 +170,33 @@ final class CallMusic {
         return nil
     }
 
+    /// 两轨一起看:「停」都停;「暂停」先停上面的歌,上面没在放才停底下;「继续」先接上面
+    @discardableResult
+    static func userSaid(_ t: String, main: CallMusic, bed: CallMusic) -> String? {
+        if hit(stopRe, t) {
+            let mainWas = main.on || main.paused
+            if !mainWas && !(bed.on || bed.paused) { return nil }
+            if mainWas { main.stop("her") }
+            if bed.on || bed.paused { bed.stop("her", quiet: mainWas) }   // 两轨一起停只提示一回
+            return "stop"
+        }
+        if hit(pauseRe, t) {
+            if main.on { main.pause(); return "pause" }
+            if bed.on { bed.pause(); return "pause" }
+            return nil
+        }
+        if hit(resumeRe, t) {
+            if main.paused { main.resume(); return "resume" }
+            if bed.paused { bed.resume(); return "resume" }
+        }
+        return nil
+    }
+
     // MARK: 每 1/4 秒:压低 / 抬起 / 到点 / 暂停着等用户说完
 
     /// ai = AI 在出声;user = 用户在说;userSince = 用户这一句从什么时候开始说(ms,没在说 = nil);quiet = 两边都静、没有回话在路上
     func tick(ai: Bool, user: Bool, userSince: Double?, quiet: Bool) {
+        if paused && isBed { return }   // 底下那轨暂停了不自己回来
         if paused {
             if !pauseArmed, let s = userSince, s > pausedAtMs { pauseArmed = true }
             guard pauseArmed else { return }
@@ -165,13 +209,14 @@ final class CallMusic {
         guard on else { return }
         if let d = deadline, Date() >= d { stop("done"); return }
         var target = base
-        if ai { target = base * 0.3 } else if user { target = base * 0.2 }
+        if isBed { if ai || user { target = base * 0.6 } }   // 底下那轨只轻轻压
+        else if ai { target = base * 0.3 } else if user { target = base * 0.2 }
         if let d = deadline {
             let left = d.timeIntervalSinceNow
             if left < 2 { target = min(target, base * Float(max(0, left / 2))) }
         }
-        // 压低快、回来慢
-        cur += (target - cur) * (target < cur ? 0.75 : 0.28)
+        // 压低快、回来慢(底下那轨起落都慢一点)
+        cur += (target - cur) * (isBed ? (target < cur ? 0.35 : 0.12) : (target < cur ? 0.75 : 0.28))
         if abs(target - cur) < 0.004 { cur = target }
         setVol(cur)
     }
@@ -204,6 +249,18 @@ final class CallMusic {
                 let f = try AVAudioFile(forReading: local)
                 self.file = f
                 e.disconnectNodeOutput(self.player)
+                // 底下那轨无缝绕:整段读进内存,.loops 让播放器自己一圈接一圈(放不进内存的大文件走下面老路,一圈完了接下一圈)
+                if self.loopMode, let buf = Self.loadBuffer(f) {
+                    self.loopBuf = buf
+                    e.connect(self.player, to: self.mixer, format: buf.format)
+                    self.player.scheduleBuffer(buf, at: nil, options: [.loops], completionHandler: nil)
+                    self.trackStart = 0
+                    self.player.play()
+                    self.errs = 0
+                    self.emit()
+                    return
+                }
+                self.loopBuf = nil
                 e.connect(self.player, to: self.mixer, format: f.processingFormat)
                 guard self.schedule(f, from: offset, token: tk) else { self.next(error: false); return }
                 self.player.play()
@@ -238,6 +295,22 @@ final class CallMusic {
         }
     }
 
+    /// 整首读进内存(给无缝绕用);太大(解出来超过约 48MB,双声道 44.1k 大概 4 分半)就不读
+    private static func loadBuffer(_ f: AVAudioFile) -> AVAudioPCMBuffer? {
+        let frames = AVAudioFrameCount(clamping: f.length)
+        let bytes = Double(frames) * Double(f.processingFormat.channelCount) * 4
+        guard frames > 0, bytes <= 48_000_000,
+              let buf = AVAudioPCMBuffer(pcmFormat: f.processingFormat, frameCapacity: frames) else { return nil }
+        do {
+            f.framePosition = 0
+            try f.read(into: buf)
+            return buf.frameLength > 0 ? buf : nil
+        } catch {
+            log.info("loop read failed: \(String(describing: error), privacy: .public)")
+            return nil
+        }
+    }
+
     func trackDone(_ tk: Int) {
         guard tk == token_, on, !paused else { return }
         next(error: false)
@@ -247,14 +320,14 @@ final class CallMusic {
         guard on else { return }
         if error {
             errs += 1
-            if errs >= list.count { onNote?("音乐没放出来"); stop(nil); return }
+            if errs >= list.count { onNote?(isBed ? "底下那一轨没放出来" : "音乐没放出来"); stop(nil); return }
         }
         idx += 1
         let more = deadline.map { Date() < $0.addingTimeInterval(-1.5) } ?? (idx < list.count)
         if more { playTrack(from: 0) } else { stop("done") }
     }
 
-    private func pause() {
+    func pause() {
         guard on else { return }
         heldPos = position()
         on = false; paused = true; pausedAtMs = Self.nowMs(); pauseArmed = false; quietSince = 0
@@ -267,7 +340,7 @@ final class CallMusic {
         emit()
     }
 
-    private func resume() {
+    func resume() {
         guard paused, !list.isEmpty else { return }
         paused = false; on = true; state = "playing"; quietSince = 0
         if seconds > 0 {
@@ -287,9 +360,10 @@ final class CallMusic {
         on = false; paused = false; pauseArmed = false; deadline = nil; leftMs = 0
         state = why == "her" ? "her" : "idle"
         if attached { player.stop() }
+        loopBuf = nil
         cur = 0
         setVol(0)
-        if wasOn && why == "her" { onNote?("音乐停了") }
+        if wasOn && why == "her" && !quiet { onNote?(isBed ? "底下那一轨停了" : "音乐停了") }
         if wasOn || !quiet { emit() }
     }
 
@@ -300,7 +374,9 @@ final class CallMusic {
         // 先确认接着引擎、引擎在跑、真在放,才去问它放到哪儿
         if on, player.engine != nil, engine?.isRunning == true, player.isPlaying,
            let nt = player.lastRenderTime, let pt = player.playerTime(forNodeTime: nt), pt.sampleRate > 0 {
-            return trackStart + Double(pt.sampleTime) / pt.sampleRate
+            let p = trackStart + Double(pt.sampleTime) / pt.sampleRate
+            if loopBuf != nil, duration > 0 { return fmod(p, duration) }
+            return p
         }
         return paused ? heldPos : trackStart
     }
@@ -310,7 +386,7 @@ final class CallMusic {
     }
 
     func snapshot() -> [String: Any] {
-        ["type": "music", "state": on ? "playing" : paused ? "paused" : "idle", "title": title,
+        ["type": isBed ? "bed" : "music", "state": on ? "playing" : paused ? "paused" : "idle", "title": title,
          "pos": position(), "dur": duration, "at": Self.nowMs()]
     }
 
@@ -326,15 +402,53 @@ final class CallMusic {
         return req
     }
 
+    /// 白噪音架子的文件(/media/noise/…)存进 Caches/phone-music-noise,挂了也留着,下一通不用再下;别的照旧一通一清
+    private static let keepDir: URL = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("phone-music-noise", isDirectory: true)
+    private static func isKept(_ u: URL) -> Bool { u.deletingLastPathComponent().standardizedFileURL == keepDir.standardizedFileURL }
+    private static func keptURL(_ path: String, ext: String) -> URL? {
+        let p = path.split(separator: "?").first.map(String.init) ?? path
+        guard p.hasPrefix("/media/noise/") else { return nil }
+        // 连 ?v=… 一起算:服务器重剪了同一条,地址里的版本号变了,这边就当新文件重下
+        let h = SHA256.hash(data: Data(path.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
+        return keepDir.appendingPathComponent("\(h).\(ext)")
+    }
+    /// 存着的超过 300MB:从最久没动过的删起
+    private static func pruneKept() {
+        let fm = FileManager.default
+        guard let items = try? fm.contentsOfDirectory(at: keepDir, includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey]) else { return }
+        var rows = items.map { u -> (URL, Date, Int) in
+            let v = try? u.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+            return (u, v?.contentModificationDate ?? .distantPast, v?.fileSize ?? 0)
+        }
+        var total = rows.reduce(0) { $0 + $1.2 }
+        rows.sort { $0.1 < $1.1 }
+        for r in rows where total > 300_000_000 { try? fm.removeItem(at: r.0); total -= r.2 }
+    }
+
     private func download(_ path: String) async -> URL? {
         if let u = cache[path], FileManager.default.fileExists(atPath: u.path) { return u }
+        let ext = (path.split(separator: "?").first.map { ($0 as NSString).pathExtension } ?? "").lowercased()
+        let kept = Self.keptURL(path, ext: ext.isEmpty ? "flac" : ext)
+        if let k = kept, FileManager.default.fileExists(atPath: k.path) {
+            try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: k.path)
+            cache[path] = k
+            return k
+        }
         guard let req = await request(for: path) else { return nil }
         do {
             let (tmp, resp) = try await URLSession.shared.download(for: req)
             guard (resp as? HTTPURLResponse)?.statusCode == 200 else { return nil }
-            let ext = (path.split(separator: "?").first.map { ($0 as NSString).pathExtension } ?? "").lowercased()
-            let dst = FileManager.default.temporaryDirectory.appendingPathComponent("music-\(UUID().uuidString).\(ext.isEmpty ? "mp3" : ext)")
+            let dst: URL
+            if let k = kept {
+                try? FileManager.default.createDirectory(at: Self.keepDir, withIntermediateDirectories: true)
+                try? FileManager.default.removeItem(at: k)
+                dst = k
+            } else {
+                dst = FileManager.default.temporaryDirectory.appendingPathComponent("music-\(UUID().uuidString).\(ext.isEmpty ? "mp3" : ext)")
+            }
             try FileManager.default.moveItem(at: tmp, to: dst)
+            if kept != nil { Self.pruneKept() }
             cache[path] = dst
             return dst
         } catch {

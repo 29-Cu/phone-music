@@ -1,0 +1,313 @@
+{
+  "about": "npm run noise 照这张单子做白噪音架子(data/noise/)。gen:* 现生成;url 的从网上下(都是 CC0 素材,来源见 source,下载地址见 url,via 是经手的那一版和它的许可),剪成 len 秒的无缝循环段。加自己的:照这个格式加一条,url 换成你有权使用的素材(或者写 file: 本机路径),再跑一次。",
+  "items": [
+    {
+      "id": "white",
+      "title": "白噪音",
+      "aliases": [
+        "白噪",
+        "白噪声",
+        "white noise"
+      ],
+      "src": "gen:white",
+      "seed": 11,
+      "len": 30,
+      "xf": 2,
+      "license": "自己生成(ffmpeg anoisesrc),没有版权",
+      "note": "最「沙」的一种,高频多"
+    },
+    {
+      "id": "pink",
+      "title": "粉红噪音",
+      "aliases": [
+        "粉噪",
+        "粉红噪声",
+        "粉噪音",
+        "pink noise"
+      ],
+      "src": "gen:pink",
+      "seed": 23,
+      "len": 30,
+      "xf": 2,
+      "license": "自己生成(ffmpeg anoisesrc),没有版权",
+      "note": "比白噪音软,像远处的雨 / 瀑布"
+    },
+    {
+      "id": "brown",
+      "title": "棕色噪音",
+      "aliases": [
+        "棕噪",
+        "褐噪",
+        "棕噪音",
+        "褐色噪音",
+        "brown noise",
+        "brownian noise"
+      ],
+      "src": "gen:brown",
+      "seed": 37,
+      "len": 30,
+      "xf": 3,
+      "license": "自己生成(ffmpeg anoisesrc),没有版权",
+      "note": "最低沉,像风声 / 机舱里,哄睡常用"
+    },
+    {
+      "id": "rain-heavy",
+      "title": "大雨",
+      "aliases": [
+        "雨",
+        "雨声",
+        "下雨",
+        "暴雨",
+        "rain",
+        "heavy rain"
+      ],
+      "url": "https://raw.githubusercontent.com/jenius-apps/ambie/main/src/AmbientSounds.Uwp/Assets/Sounds/rain.wav",
+      "start": 0,
+      "len": 55,
+      "xf": 4,
+      "license": "CC0 1.0",
+      "author": "jmbphilmes",
+      "source": "https://freesound.org/s/200270/",
+      "via": "循环剪辑取自 Ambie · MIT © 2020 Jenius Apps(Ambie,https://github.com/jenius-apps/ambie)",
+      "note": "\"Rain heavy 1 (rural)\",空旷乡下的大雨"
+    },
+    {
+      "id": "storm",
+      "title": "雷雨",
+      "aliases": [
+        "打雷",
+        "雷声",
+        "雷暴",
+        "thunderstorm",
+        "thunder"
+      ],
+      "url": "https://cdn.freesound.org/previews/410/410078_1661766-hq.mp3",
+      "bytes": 8000000,
+      "start": 2,
+      "len": 150,
+      "xf": 4,
+      "license": "CC0 1.0",
+      "author": "felix.blume",
+      "source": "https://freesound.org/s/410078/",
+      "via": "Freesound 公开试听版(只取开头约 8MB)",
+      "note": "亚马逊雨林夜里的大雨,远处滚雷"
+    },
+    {
+      "id": "seawash",
+      "title": "海浪",
+      "aliases": [
+        "浪",
+        "海",
+        "平静的海",
+        "轻轻的浪",
+        "ocean",
+        "waves",
+        "calm waves",
+        "seawash"
+      ],
+      "url": "https://cdn.freesound.org/previews/176/176617_3278970-hq.ogg",
+      "start": 4,
+      "len": 150,
+      "xf": 4,
+      "license": "CC0 1.0",
+      "author": "craiggroshek",
+      "source": "https://freesound.org/s/176617/",
+      "via": "Freesound 公开试听版",
+      "note": "\"Seawash (calm)\",十几秒一阵小浪"
+    },
+    {
+      "id": "wind",
+      "title": "风",
+      "aliases": [
+        "风声",
+        "大风",
+        "wind"
+      ],
+      "url": "https://raw.githubusercontent.com/codybrom/blankie/main/Blankie/Resources/Sounds/wind.m4a",
+      "start": 0,
+      "len": 150,
+      "xf": 4,
+      "license": "CC0 1.0",
+      "author": "felix.blume",
+      "source": "https://freesound.org/s/217506/",
+      "via": "循环剪辑取自 Blankie · MIT © 2026 Cody Bromley and contributors(Blankie,https://github.com/codybrom/blankie)",
+      "note": "空旷田野上的风,一阵一阵的"
+    },
+    {
+      "id": "pine-wind",
+      "title": "松林里的风",
+      "aliases": [
+        "松林",
+        "林子里的风",
+        "树林风声",
+        "wind in pines",
+        "forest"
+      ],
+      "url": "https://raw.githubusercontent.com/codybrom/blankie/main/Blankie/Resources/Sounds/forest.m4a",
+      "start": 0,
+      "len": 47,
+      "xf": 3,
+      "license": "CC0 1.0",
+      "author": "sinewave1kHz",
+      "source": "https://freesound.org/s/202989/",
+      "via": "循环剪辑取自 Blankie · MIT © 2026 Cody Bromley and contributors(Blankie,https://github.com/codybrom/blankie)",
+      "note": "大风吹过松枝,很匀"
+    },
+    {
+      "id": "stream",
+      "title": "溪水",
+      "aliases": [
+        "小溪",
+        "流水",
+        "溪流",
+        "stream",
+        "creek"
+      ],
+      "url": "https://raw.githubusercontent.com/codybrom/blankie/main/Blankie/Resources/Sounds/stream.m4a",
+      "start": 0,
+      "len": 140,
+      "xf": 4,
+      "license": "CC0 1.0",
+      "author": "gluckose",
+      "source": "https://freesound.org/s/333987/",
+      "via": "循环剪辑取自 Blankie · MIT © 2026 Cody Bromley and contributors(Blankie,https://github.com/codybrom/blankie)",
+      "note": "林子里的小溪,远处有鸟"
+    },
+    {
+      "id": "birds",
+      "title": "早上林子里的鸟",
+      "aliases": [
+        "鸟叫",
+        "鸟鸣",
+        "birds"
+      ],
+      "url": "https://raw.githubusercontent.com/codybrom/blankie/main/Blankie/Resources/Sounds/birds.m4a",
+      "start": 0,
+      "len": 120,
+      "xf": 4,
+      "license": "CC0 1.0",
+      "author": "kvgarlic",
+      "source": "https://freesound.org/s/156826/",
+      "via": "循环剪辑取自 Blankie · MIT © 2026 Cody Bromley and contributors(Blankie,https://github.com/codybrom/blankie)",
+      "note": "一声一声的,最不像底噪,要放得很轻"
+    },
+    {
+      "id": "crickets",
+      "title": "夏夜虫鸣",
+      "aliases": [
+        "虫鸣",
+        "蟋蟀",
+        "蛐蛐",
+        "夏夜",
+        "crickets",
+        "summer night"
+      ],
+      "url": "https://cdn.freesound.org/previews/328/328293_1661766-hq.ogg",
+      "start": 0,
+      "len": 150,
+      "xf": 2,
+      "license": "CC0 1.0",
+      "author": "felix.blume",
+      "source": "https://freesound.org/s/328293/",
+      "via": "Freesound 公开试听版",
+      "note": "夜里林子里的蟋蟀和虫,特别匀"
+    },
+    {
+      "id": "cafe",
+      "title": "咖啡馆",
+      "aliases": [
+        "咖啡店",
+        "人声嘈杂",
+        "cafe",
+        "coffee shop"
+      ],
+      "url": "https://raw.githubusercontent.com/jenius-apps/ambie/main/src/AmbientSounds.Uwp/Assets/Sounds/coffeeshop.mp3",
+      "start": 3,
+      "len": 150,
+      "xf": 3,
+      "license": "CC0 1.0",
+      "author": "waweee(C_Rogers 重新母带)",
+      "source": "https://freesound.org/s/370973/ · https://freesound.org/s/453074/",
+      "via": "取自 Ambie · MIT © 2020 Jenius Apps(Ambie,https://github.com/jenius-apps/ambie)",
+      "note": "小食堂里的聊天和杯子声"
+    },
+    {
+      "id": "fan",
+      "title": "风扇",
+      "aliases": [
+        "空调",
+        "风扇声",
+        "嗡嗡声",
+        "fan",
+        "air conditioner"
+      ],
+      "url": "https://raw.githubusercontent.com/codybrom/blankie/main/Blankie/Resources/Sounds/fan.m4a",
+      "start": 0,
+      "len": 60,
+      "xf": 2,
+      "license": "CC0 1.0",
+      "author": "LilMati",
+      "source": "https://freesound.org/s/515859/",
+      "via": "循环剪辑取自 Blankie · MIT © 2026 Cody Bromley and contributors(Blankie,https://github.com/codybrom/blankie)",
+      "note": "稳稳的呼呼声"
+    },
+    {
+      "id": "city-night",
+      "title": "夜里的城市",
+      "aliases": [
+        "城市",
+        "远处的车声",
+        "city at night",
+        "traffic"
+      ],
+      "url": "https://cdn.freesound.org/previews/385/385104_6070740-hq.ogg",
+      "start": 0,
+      "len": 150,
+      "xf": 2,
+      "license": "CC0 1.0",
+      "author": "softwalls",
+      "source": "https://freesound.org/s/385104/",
+      "via": "Freesound 公开试听版",
+      "note": "远处车流嗡嗡的"
+    },
+    {
+      "id": "cabin",
+      "title": "飞机舱",
+      "aliases": [
+        "飞机",
+        "机舱",
+        "airplane",
+        "plane cabin"
+      ],
+      "url": "https://cdn.freesound.org/previews/447/447825_1224849-hq.ogg",
+      "start": 0,
+      "len": 150,
+      "xf": 2,
+      "license": "CC0 1.0",
+      "author": "courter",
+      "source": "https://freesound.org/s/447825/",
+      "via": "Freesound 公开试听版",
+      "note": "巡航时机舱里低低的轰鸣,最匀的一条"
+    },
+    {
+      "id": "campfire",
+      "title": "篝火",
+      "aliases": [
+        "营火",
+        "火",
+        "柴火",
+        "campfire",
+        "fire"
+      ],
+      "url": "https://cdn.freesound.org/previews/248/248303_1001802-hq.ogg",
+      "start": 1,
+      "len": 132,
+      "xf": 3,
+      "license": "CC0 1.0",
+      "author": "Duophonic",
+      "source": "https://freesound.org/s/248303/",
+      "via": "Freesound 公开试听版",
+      "note": "夜里的小篝火,轻轻噼啪,后面有风和虫"
+    }
+  ]
+}

@@ -1,7 +1,7 @@
 "use strict";
 
 // 认歌:AI 写的 track(曲名、几个关键词)→ 曲库里的哪一首 / 整个曲库。
-// 规则(按顺序,先到先得):曲名全等 → 曲名开头 → 曲名包含 / 每个词都在曲名里 / 曲名被 query 包含(query ≥4 字)。
+// 规则(按顺序,先到先得;曲目带 aliases 的,别名和曲名一样算):曲名全等 → 曲名开头 → 曲名包含 / 每个词都在曲名里 / 曲名被 query 包含(query ≥4 字)。
 // 不分大小写、不管重音(「gymnopedie 3」认得「Gymnopédie No.3」)。写「曲库」「全部」= 整个曲库连着放。
 
 function fold(s) { return String(s || "").normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase(); }
@@ -28,7 +28,10 @@ function resolve(query, tracks) {
     (nt, raw) => nt.includes(nq) || tokensIn(q, raw) || (nq.length >= 4 && nt.length >= 2 && nq.includes(nt)),
   ];
   for (const tt of tests) {
-    for (const t of tracks) if (tt(norm(t.title), t.title)) return { tracks: [t], title: t.title };
+    for (const t of tracks) {
+      if (tt(norm(t.title), t.title)) return { tracks: [t], title: t.title };
+      for (const a of t.aliases || []) if (tt(norm(a), a)) return { tracks: [t], title: t.title };   // 别名(白噪音架子里的「雨」「white noise」…)
+    }
   }
   return null;
 }

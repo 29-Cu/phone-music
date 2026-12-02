@@ -40,6 +40,24 @@ music.resumeAfterRebuild()  // 重搭好以后
 music.reset()
 ```
 
+## 第二轨(垫在底下那一轨,可选)
+
+```swift
+let bed = CallMusic(lane: .bed)          // 和 music 一样设好 baseURL / token / onEvent(事件里 type 是 "bed")
+bed.attach(engine)                       // 同一个引擎,各自一个 player → mixer,同时响
+
+// 问服务器时两轨都报:带了 bs,服务器才知道你会放第二轨
+// GET /api/music/pending?call_id=…&ms=\(music.reportState)&bs=\(bed.reportState)
+if let b = json["bed"] as? [String: Any] { bed.handle(b) }
+
+bed.tick(ai: …, user: …, userSince: …, quiet: …)     // 每 0.25 秒,和 music 一起
+CallMusic.userSaid(text, main: music, bed: bed)      // 识别出的话改走这个:「停」两轨都停,「暂停」先停上面
+bed.userAction("pause")                              // 底下那一轨自己的按钮
+// suspend / resumeAfterRebuild / reset 两个都调
+```
+
+底下那一轨有人说话只压到六成;暂停了不会自己回来;单曲又定了时长(白噪音循环)时整段读进内存(解出来不超过约 48MB),用 `.loops` 无缝绕。`/media/noise/` 的文件按完整地址(带 `?v=`)存在 `Caches/phone-music-noise`,下一通不用再下,超过 300MB 从最久没用的删起。
+
 ## 真机上踩过的坑
 
 - 播放器节点没接到引擎上的时候,去碰 `stop()`、`outputVolume`、`lastRenderTime`,AVFAudio 会直接抛异常闪退。所以代码里到处都先看 `attached`。

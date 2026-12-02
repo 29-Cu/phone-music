@@ -34,6 +34,10 @@
   .bar i { position:absolute; left:0; top:0; bottom:0; background:var(--fg); width:0; transition:width .1s linear; }
   .mono { font:12px/1.5 ui-monospace, Menlo, monospace; white-space:pre-wrap; background:var(--soft); border-radius:6px; padding:10px; margin:10px 0 0; min-height:20px; }
   .hold.on { background:var(--fg); color:var(--bg); }
+  .bed { border-top:1px solid var(--line); margin-top:10px; padding-top:10px; }
+  .bed .k { font-size:12px; color:var(--mute); margin-right:6px; }
+  .bed .t { font-weight:400; font-size:14px; }
+  .bed.paused .t { color:var(--mute); }
   ul { list-style:none; margin:0; padding:0; }
   li { display:flex; align-items:center; gap:10px; padding:9px 0; border-top:1px solid var(--line); }
   li:first-child { border-top:0; }
@@ -66,12 +70,16 @@
             <button id="bPause">暂停</button><button id="bStop">停</button>
           </div>
         </div>
+        <div id="bedBox" class="now bed hide">
+          <div class="grow"><span class="k" id="bedK">垫在底下</span><span class="t" id="bedT"></span></div>
+          <button id="bBed">暂停</button><button id="bBedStop">停</button>
+        </div>
       </section>
 
       <section id="sim" class="hide">
         <h2>假装在说话 <span class="q" title="按住不放 = 正在说话。AI 说话时歌压到三成,你说话时压到两成">?</span></h2>
         <div class="row"><button class="hold" id="hAi">按住:AI 在说话</button><button class="hold" id="hMe">按住:我在说话</button></div>
-        <div class="row"><input id="said" class="grow" placeholder="我说了一句(试试:暂停 / 继续 / 停)"><button id="saidGo">说</button></div>
+        <div class="row"><input id="said" class="grow" placeholder="我说了一句(试试:暂停 / 继续 / 停)" title="两轨都在放时:「停」两轨都停;「暂停」先停上面的歌,上面没在放才停底下;「继续」先接上面"><button id="saidGo">说</button></div>
         <p class="tip" id="saidTip"></p>
       </section>
 
@@ -82,6 +90,7 @@
           <input id="trk" class="grow" placeholder="track">
         </div>
         <div class="row">
+          <select id="lay" title="layer:放在哪一轨。垫在底下 = 第二轨,和上面的歌同时响(默认循环、音量 0.4)"><option value="">上面那一轨</option><option value="bed">垫在底下</option></select>
           <label class="ck"><input type="checkbox" id="loop">循环</label>
           <input id="sec" class="small" type="number" min="1" placeholder="秒">
           <input id="pl" class="grow" placeholder="playlist(歌单名)">
@@ -155,13 +164,21 @@
     $("nowT").textContent = s.title || s.listTitle || "";
     $("nowA").textContent = [s.state === "paused" ? "暂停中" : "", s.artist || "", s.count > 1 ? (s.index % s.count + 1) + "/" + s.count : ""].filter(Boolean).join(" · ");
     $("bPause").textContent = s.state === "paused" ? "继续" : "暂停";
+    var b = s.bed;
+    $("bedBox").classList.toggle("hide", !b || b.state === "idle");
+    if (b && b.state !== "idle") {
+      $("bedK").textContent = b.state === "paused" ? "底下 · 停着" : "垫在底下";
+      $("bedT").textContent = b.title || b.listTitle || "";
+      $("bedBox").classList.toggle("paused", b.state === "paused");
+      $("bBed").textContent = b.state === "paused" ? "继续" : "暂停";
+    }
   }
   setInterval(function () { if (pm) { var s = pm.snapshot(); $("lvl").style.width = Math.round(s.level * 100) + "%"; paint(s); } }, 150);
 
   $("dial").onclick = function () {
     if (pm) {
       pm.end(); pm = null; clearInterval(factT);
-      $("dial").textContent = "接通"; $("callTip").textContent = ""; $("sim").classList.add("hide"); $("nowBox").classList.add("hide");
+      $("dial").textContent = "接通"; $("callTip").textContent = ""; $("sim").classList.add("hide"); $("nowBox").classList.add("hide"); $("bedBox").classList.add("hide");
       refreshFact();
       return;
     }
@@ -173,6 +190,8 @@
   };
   $("bPause").onclick = function () { if (!pm) return; pm.snapshot().state === "paused" ? pm.resume() : pm.pause(); };
   $("bStop").onclick = function () { if (pm) pm.stop(); };
+  $("bBed").onclick = function () { if (!pm || !pm.bed) return; pm.bed.snapshot().state === "paused" ? pm.bed.resume() : pm.bed.pause(); };
+  $("bBedStop").onclick = function () { if (pm && pm.bed) pm.bed.stop(); };
 
   function holdBtn(b, fn) {
     var down = function (e) { e.preventDefault(); b.classList.add("on"); fn(true); };
@@ -206,6 +225,7 @@
     var body = { action: $("act").value };
     if ($("trk").value.trim()) body.track = $("trk").value.trim();
     if ($("pl").value.trim()) body.playlist = $("pl").value.trim();
+    if ($("lay").value) body.layer = $("lay").value;
     if ($("loop").checked) body.loop = true;
     if (Number($("sec").value) > 0) body.seconds = Math.round(Number($("sec").value));
     $("out").textContent = "…";

@@ -32,6 +32,9 @@ function load() {
     libraryDir: path.join(dataDir, "library"),
     libraryJson: path.join(dataDir, "library.json"),
     playlistsJson: path.join(dataDir, "playlists.json"),
+    // 白噪音架子(npm run noise 做的):data/noise/<id>.flac + data/noise.json
+    noiseDir: path.join(dataDir, "noise"),
+    noiseJson: path.join(dataDir, "noise.json"),
     // 一通电话的页面多久没来问 = 当它不在了
     staleMs: Number(env("PHONE_MUSIC_STALE_SEC", 60)) * 1000,
     // 从网上下载时允许内网地址(只在测试里用)

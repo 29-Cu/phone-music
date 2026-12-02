@@ -22,6 +22,8 @@ phone-music 就是那根管子。它解决的问题很小：让电话那头的�
 - **AI 手里的一个工具** `phone_music`:放 / 停 / 循环 / 定时 / 看还剩多久;放曲库里的、放 QQ 音乐或网易云里的(可选,自用)、放你在那边的歌单、放它自己建的歌单。
 - **如实**:没在打电话,它会直接知道"放不了",不会假装放了;每一轮都能拿到一句"电话里现在放着什么、还剩多久",你自己说"停"了它也知道。
 - **在手机上放得像样**:AI 说话时歌压到三成,你说话时压到两成,快到点的两秒淡出;你说"暂停"会停在原处,之后你开口说完、两边都静下来 1.5 秒,就从原处接着放;说"停"就停。
+- **两轨**:上面那一轨放歌,底下还能垫一轨(AI 调工具时写 `layer=bed`):雨、海浪、风、篝火、粉红噪音这类白噪音,或者另一首歌,两轨同时响。底下那轨默认循环,有人说话只轻轻压低,屏幕上有它自己的暂停键。说「停」两轨都停;说「暂停」先停上面的歌。
+- **白噪音架子**:16 种剪好的无缝循环段(自己生成的白 / 粉红 / 棕色噪音,加 13 段 CC0 录音),`npm run noise` 在你自己的机器上现做,响度对齐过,绕圈听不出接缝。来源和许可见 [docs/noise.md](docs/noise.md)。
 - **一起攒的曲库**:网页上传;AI 用工具从网上收(必须写授权,不拿内网地址);mp3/m4a 原样收,别的格式自动转 mp3;同一首不重复存。
 - **零依赖**:Node ≥18 + ffmpeg 就能跑。MCP(stdio)和普通 HTTP 两种接法都有。
 
@@ -44,9 +46,10 @@ AI ──调用 phone_music──▶ phone-music 服务器 ──记下「最新
 ```bash
 git clone <这个仓库> phone-music && cd phone-music
 npm start        # 第一次启动会生成访问口令,存在 data/token.txt
+npm run noise    # 可选:做白噪音架子(要能上网,几分钟;做完不用重启)
 ```
 
-打开 `http://127.0.0.1:3480`,粘贴口令。在「曲库」传一两首歌,回到「试一试」点「接通」,再在「替 AI 调工具」里选 `play`、填曲名、点「调用」。几秒内就会放出来。按住「AI 在说话」试试压低,在输入框里说「暂停」「继续」「停」试试。
+打开 `http://127.0.0.1:3480`,粘贴口令。在「曲库」传一两首歌,回到「试一试」点「接通」,再在「替 AI 调工具」里选 `play`、填曲名、点「调用」。几秒内就会放出来。按住「AI 在说话」试试压低,在输入框里说「暂停」「继续」「停」试试。想试第二轨:轨道选「垫在底下」,track 写「雨」或「粉红噪音」,再调用一次。
 
 ## 接到你的 AI 上
 
@@ -72,7 +75,7 @@ MCP 进程自己不存东西,只把调用转给正在跑的服务器(`PHONE_MUSI
 ## 接到你的通话页上
 
 - **网页**:引入 `web/phone-music-player.js`,几行就接上,见文件开头的说明。`web/index.html` 就是一个完整的例子。
-- **iOS 原生**:`ios/CallMusic.swift`,用 AVAudioEngine,和 AI 的声音走同一个引擎。接法见 [ios/README.md](ios/README.md)。
+- **iOS 原生**:`ios/CallMusic.swift`,用 AVAudioEngine,和 AI 的声音走同一个引擎;第二轨再建一个 `CallMusic(lane: .bed)`。接法见 [ios/README.md](ios/README.md)。
 - **别的端**:照 [docs/protocol.md](docs/protocol.md) 自己写,协议很小。
 
 ## 音源(可选,仅限自用)
@@ -102,15 +105,15 @@ MCP 进程自己不存东西,只把调用转给正在跑的服务器(`PHONE_MUSI
 ## 目录
 
 ```
-server/   index.js 服务器 · mcp.js MCP 入口 · tool.js 工具 · channel.js 传话筒 · library.js 曲库 · playlists.js AI 的歌单 · sources/ 音源
+server/   index.js 服务器 · mcp.js MCP 入口 · tool.js 工具 · channel.js 传话筒 · library.js 曲库 · playlists.js AI 的歌单 · noise.js 白噪音架子 · sources/ 音源
 web/      phone-music-player.js 播放端模块 · index.html 试玩 + 曲库页
 ios/      CallMusic.swift
-tools/    登录小工具(音源用)
-docs/     协议、音源说明
+tools/    noise-make.js + noise-spec.json 做白噪音架子 · 登录小工具(音源用)
+docs/     协议、白噪音架子、音源说明
 test/     npm test
 ```
 
 ## 许可
 
-代码以 [MIT](LICENSE) 许可开源。音乐的版权归各自的权利人:曲库里请只放你有权使用的音乐。
+代码以 [MIT](LICENSE) 许可开源。音乐的版权归各自的权利人:曲库里请只放你有权使用的音乐。白噪音架子的录音都是 CC0,作者和出处见 [docs/noise.md](docs/noise.md)。
 

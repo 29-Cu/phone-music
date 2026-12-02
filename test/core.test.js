@@ -151,3 +151,127 @@ test("工具:说明只写开了的东西", () => {
   assert.ok(b.actions().includes("playlists"));
   assert.strictEqual(b.definition().name, "phone_music");
 });
+
+// ── 两轨:垫在底下那一轨(layer=bed)──
+test("通道两轨:带 bs 才算会放第二轨;两轨共用 seq;fact 两轨都说", () => {
+  const now = clock();
+  const ch = createChannel({ now, userWord: "她" });
+  ch.poll("call-1", "0:idle");
+  assert.strictEqual(ch.status().bedCapable, false);
+  ch.poll("call-1", "0:idle", "0:idle");
+  assert.strictEqual(ch.status().bedCapable, true);
+  assert.strictEqual(ch.setMusic(null, { action: "play", title: "晴天", seconds: 300, list: [] }).seq, 1);
+  assert.strictEqual(ch.setMusic(null, { action: "play", title: "大雨", seconds: 28800, list: [] }, "bed").seq, 2);
+  const got = ch.poll("call-1", "1:playing", "2:playing");
+  assert.strictEqual(got.music.title, "晴天");
+  assert.strictEqual(got.bed.title, "大雨");
+  assert.strictEqual(ch.fact(), "电话里还在放「晴天」,大概还剩 5 分钟;底下还垫着「大雨」,大概还剩 8 小时。");
+  ch.poll("call-1", "1:her", "2:playing");
+  assert.strictEqual(ch.fact(), "电话里放的「晴天」她那头停掉了;底下还垫着「大雨」,大概还剩 8 小时。");
+  ch.poll("call-1", "1:her", "2:her");
+  assert.strictEqual(ch.fact(), "电话里放的「晴天」她那头停掉了;底下垫着的「大雨」她那头停掉了,现在没在放声音。");
+  ch.setMusic(null, { action: "stop" });
+  ch.poll("call-1", "3:idle", "2:playing");
+  assert.strictEqual(ch.fact(), "电话里没在放歌,底下还垫着「大雨」,大概还剩 8 小时。");
+});
+
+test("认歌:别名也算", () => {
+  const tracks = [{ title: "大雨", aliases: ["雨", "rain"] }, { title: "棕色噪音", aliases: ["brown noise"] }];
+  assert.strictEqual(resolve("雨", tracks).title, "大雨");
+  assert.strictEqual(resolve("Brown Noise", tracks).title, "棕色噪音");
+});
+
+function setupBed() {
+  const s = setup();
+  const shelf = [
+    { id: "rain-heavy", title: "大雨", aliases: ["雨", "rain"], url: "/media/noise/rain-heavy.flac?v=abc", file: "/nope", duration: 55, noise: true },
+    { id: "pink", title: "粉红噪音", aliases: ["pink noise"], url: "/media/noise/pink.flac?v=def", file: "/nope", duration: 30, noise: true },
+  ];
+  const lib = [{ id: "aaaaaaaaaaaa", title: "Rain", url: "/media/library/aaaaaaaaaaaa.mp3", file: "/nope", duration: 100, added_by: "user" }];
+  const cfg = { userWord: "她", importDirs: [], sourcesOrder: ["qq", "netease"] };
+  s.tool = createTool({ cfg, channel: s.channel, library: { list: () => lib.slice(), find: () => null, listDownloads: () => [] }, playlists: createPlaylists(path.join(s.dir, "pl2.json")), sources: {}, noise: { list: () => shelf.slice() } });
+  return s;
+}
+
+test("工具两轨:老播放端(没报 bs)如实说放不了,什么都不发", async () => {
+  const { tool, channel } = setupBed();
+  channel.poll("call-1", "0:idle");
+  assert.match(await tool.handle({ action: "play", track: "雨", layer: "bed" }), /旧版,不会放第二轨.*什么都没放/);
+  assert.strictEqual(channel.status().bed, null);
+});
+
+test("工具两轨:底下那轨默认循环、音量 0.4、先找白噪音架子;上面那首照常放", async () => {
+  const { tool, channel } = setupBed();
+  channel.poll("call-1", "0:idle", "0:idle");
+  assert.match(await tool.handle({ action: "play", track: "rain" }), /好了:«Rain»/);   // 上面那轨:曲库优先
+  channel.poll("call-1", "1:playing", "0:idle");
+  const r = await tool.handle({ action: "play", track: "rain", layer: "bed" });
+  assert.match(r, /^好了,垫在底下那一轨:«大雨»,循环放\(最多 8 小时\)。/);
+  assert.strictEqual(r.split("action=stop").length, 2, "怎么停只说一回");
+  assert.match(r, /上面「Rain」照常放,两轨一起响/);
+  const st = channel.status();
+  assert.strictEqual(st.bed.seq, 2);
+  assert.strictEqual(st.bed.volume, 0.4);
+  assert.strictEqual(st.bed.seconds, 8 * 3600);
+  assert.strictEqual(st.bed.list[0].url, "/media/noise/rain-heavy.flac?v=abc");
+  assert.strictEqual(st.music.title, "Rain", "放第二轨不会换掉上面的");
+  assert.match(await tool.handle({ action: "play", track: "粉红噪音", layer: "bed", loop: false }), /放完就停/);
+  assert.match(await tool.handle({ action: "list" }), /白噪音\(垫在底下那一轨用.*大雨 \/ 粉红噪音/s);
+  assert.match(tool.description(), /layer=bed/);
+  assert.deepStrictEqual(tool.inputSchema().properties.layer.enum, ["main", "bed"]);
+});
+
+test("工具两轨:stop 配 layer 只停那一轨,不写两轨都停;底下没放过就和以前一样", async () => {
+  const { tool, channel } = setupBed();
+  channel.poll("call-1", "0:idle", "0:idle");
+  await tool.handle({ action: "play", track: "rain" });
+  assert.match(await tool.handle({ action: "stop", layer: "bed" }), /底下那一轨本来就没放过/);
+  channel.poll("call-1", "1:playing", "0:idle");
+  assert.strictEqual(await tool.handle({ action: "stop" }), "停了,她手机几秒内收到。");
+  await tool.handle({ action: "play", track: "rain" });
+  await tool.handle({ action: "play", track: "pink noise", layer: "bed" });
+  channel.poll("call-1", "3:playing", "4:playing");
+  assert.match(await tool.handle({ action: "stop", layer: "bed" }), /^底下那一轨停了/);
+  assert.strictEqual(channel.status().music.action, "play", "上面那首不动");
+  await tool.handle({ action: "play", track: "pink noise", layer: "bed" });
+  channel.poll("call-1", "3:playing", "6:playing");
+  assert.match(await tool.handle({ action: "stop" }), /^两轨都停了/);
+  assert.strictEqual(channel.status().music.action, "stop");
+  assert.strictEqual(channel.status().bed.action, "stop");
+});
+
+// ── 网页播放端(假 <audio>):两轨一起听「停 / 暂停 / 继续」──
+test("播放端两轨:暂停先停上面、继续先接上面、停两轨都停只提示一回;回报带 bs", () => {
+  class FakeAudio { constructor() { this.paused = true; this.currentTime = 0; this.duration = 60; this.loop = false; }
+    setAttribute() {} play() { this.paused = false; return Promise.resolve(); } pause() { this.paused = true; } }
+  const saved = global.Audio;
+  global.Audio = FakeAudio;
+  try {
+    const P = require("../web/phone-music-player.js");
+    const notes = [];
+    const pm = P.create({ poll: false, onNote: (m) => notes.push(m) });
+    pm.unlock();
+    pm.handleCommand({ seq: 1, action: "play", title: "Rain", list: [{ title: "Rain", url: "/a.mp3" }], seconds: 0, volume: 0.6 });
+    pm.bed.handleCommand({ seq: 2, action: "play", title: "大雨", list: [{ title: "大雨", url: "/media/noise/rain.flac?v=1" }], seconds: 600, volume: 0.4 });
+    assert.strictEqual(pm.snapshot().bed.state, "playing");
+    assert.strictEqual(pm.userSaid("暂停"), "pause");
+    assert.strictEqual(pm.snapshot().state, "paused");
+    assert.strictEqual(pm.snapshot().bed.state, "playing", "上面在放:暂停只停上面");
+    assert.strictEqual(pm.userSaid("暂停"), "pause");
+    assert.strictEqual(pm.snapshot().bed.state, "paused", "上面没在放了:才停底下");
+    assert.strictEqual(pm.bed.report(), "2:her");
+    assert.strictEqual(pm.userSaid("继续"), "resume");
+    assert.strictEqual(pm.snapshot().state, "playing");
+    assert.strictEqual(pm.snapshot().bed.state, "paused", "继续先接上面");
+    pm.bed.resume();
+    assert.strictEqual(pm.snapshot().bed.state, "playing");
+    assert.strictEqual(pm.userSaid("停"), "stop");
+    assert.strictEqual(pm.snapshot().state, "idle");
+    assert.strictEqual(pm.snapshot().bed.state, "idle");
+    assert.deepStrictEqual(notes, ["音乐停了"]);
+    assert.strictEqual(pm.report(), "1:her");
+    assert.strictEqual(pm.bed.report(), "2:her");
+    pm.end();
+    assert.strictEqual(P.create({ poll: false, bed: false }).bed, null);
+  } finally { global.Audio = saved; }
+});

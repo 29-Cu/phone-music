@@ -74,6 +74,27 @@ test("上传 → 曲库 → 打电话放 → 播放端拿到指令 → Range 取
   assert.ok((await (await fetch(base + "/api/library/" + id, { method: "DELETE", headers: H })).json()).ok);
 });
 
+test("白噪音架子:/media/noise 取文件(Range)、播放端带 bs 才放第二轨、pending 回 bed", { skip: !haveFfmpeg && "没有 ffmpeg" }, async () => {
+  fs.mkdirSync(path.join(dir, "noise"), { recursive: true });
+  execFileSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "anoisesrc=color=pink:duration=2", "-ac", "1", "-c:a", "flac", path.join(dir, "noise", "pink.flac")]);
+  fs.writeFileSync(path.join(dir, "noise.json"), JSON.stringify({ tracks: [{ id: "pink", title: "粉红噪音", aliases: ["pink noise"], url: "/media/noise/pink.flac?v=1", duration: 2 }] }));
+  const part = await get("/media/noise/pink.flac?v=1", { Range: "bytes=0-9" });
+  assert.strictEqual(part.status, 206);
+  assert.strictEqual(part.headers.get("content-type"), "audio/flac");
+  assert.strictEqual((await get("/media/noise/..%2Fnoise.json")).status, 404);
+  assert.strictEqual((await fetch(base + "/media/noise/pink.flac")).status, 401, "也要口令");
+
+  await get("/api/music/pending?call_id=bed-call&ms=0:idle");
+  assert.match((await (await post("/api/tool", { action: "play", track: "pink noise", layer: "bed", call_id: "bed-call" })).json()).text, /旧版/);
+  await get("/api/music/pending?call_id=bed-call&ms=0:idle&bs=0:idle");
+  assert.match((await (await post("/api/tool", { action: "play", track: "pink noise", layer: "bed", call_id: "bed-call" })).json()).text, /垫在底下那一轨:«粉红噪音»/);
+  const p = await (await get("/api/music/pending?call_id=bed-call&ms=0:idle&bs=0:idle")).json();
+  assert.strictEqual(p.music, undefined);
+  assert.strictEqual(p.bed.list[0].url, "/media/noise/pink.flac?v=1");
+  await get("/api/music/pending?call_id=bed-call&ms=0:idle&bs=" + p.bed.seq + ":playing");
+  assert.match((await (await get("/api/music/fact?call_id=bed-call")).json()).text, /底下还垫着「粉红噪音」/);
+});
+
 test("MCP(stdio):initialize / tools/list / tools/call 转给服务器", async () => {
   const child = spawn(process.execPath, [path.join(__dirname, "..", "server", "mcp.js")], { env: Object.assign({}, process.env, { PHONE_MUSIC_URL: base, PHONE_MUSIC_TOKEN: "tok-123" }) });
   const lines = [];

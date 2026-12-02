@@ -5,6 +5,9 @@
 // 做成「工具」而不是「回复里的标记」:标记要等 AI 这一轮说完才执行,没法当场告诉它「现在没在打电话」;
 // 工具当场回话,AI 知道放没放成、放的是哪一版、要放多久。
 // 回给 AI 的话全是中文短句;怎么称呼用户由 PHONE_MUSIC_USER 决定(默认 TA)。
+//
+// 两轨:layer=bed 放进垫在底下的第二轨(默认循环、音量 0.4、先在白噪音架子里找),和上面那一轨的歌同时响。
+// 播放端没报过 bs(老版本)= 放不了第二轨,如实说,什么都不发。stop 不写 layer = 两轨都停。
 
 const { resolve: resolveTrack, mmss } = require("./catalog.js");
 const { durationOf } = require("./library.js");
@@ -12,6 +15,7 @@ const { durationOf } = require("./library.js");
 const MAX_SECONDS = 3600;
 const LOOP_MAX = 8 * 3600;
 const LIST_MAX = 30;
+const MAIN_VOLUME = 0.6, BED_VOLUME = 0.4;
 
 const SRC = {
   qq: { prefix: "qq-", label: "QQ 音乐", byId: (s, id, hint) => s.fetchMid(id, { hint }) },
@@ -21,17 +25,24 @@ const ID_RE = /^(qq-[0-9A-Za-z]{8,24}|ne-\d{1,15})$/;
 function srcOfId(id) { return /^qq-/.test(id) ? "qq" : /^ne-/.test(id) ? "netease" : null; }
 function bareId(id) { return String(id || "").replace(/^(qq|ne)-/, ""); }
 
-function clampVolume(x) {
-  const n = Number(x);
-  return isFinite(n) && n > 0 ? Math.max(0.1, Math.min(1, n)) : 0.6;
+// 哪一轨:bed = 垫在底下的第二轨;别的(不写)= 上面那一轨
+function laneOf(input) {
+  const v = String((input && input.layer) || "").trim().toLowerCase();
+  return /^(bed|底|底下|垫底|底噪|下面|second|2|第二轨)$/.test(v) ? "bed" : "main";
 }
-function secondsOf(input) {
-  if (input.loop) return Math.max(60, Math.min(LOOP_MAX, Math.round(Number(input.seconds) || LOOP_MAX)));
+// 底下那轨默认循环(写 loop=false 只放一遍);上面那轨默认不循环
+function loopOf(input, lane) { return lane === "bed" ? input.loop !== false : !!input.loop; }
+function clampVolume(x, lane) {
+  const n = Number(x);
+  return isFinite(n) && n > 0 ? Math.max(0.1, Math.min(1, n)) : lane === "bed" ? BED_VOLUME : MAIN_VOLUME;
+}
+function secondsOf(input, lane) {
+  if (loopOf(input, lane)) return Math.max(60, Math.min(LOOP_MAX, Math.round(Number(input.seconds) || LOOP_MAX)));
   const n = Math.round(Number(input.seconds) || 0);
   return n > 0 ? Math.min(MAX_SECONDS, n) : 0;
 }
 function howLongText(seconds, total, loop) {
-  if (loop) return "循环放" + (seconds >= LOOP_MAX ? "(最多 " + (LOOP_MAX / 3600) + " 小时)" : " " + mmss(seconds)) + ",要停用 action=stop";
+  if (loop) return "循环放" + (seconds >= LOOP_MAX ? "(最多 " + (LOOP_MAX / 3600) + " 小时)" : " " + mmss(seconds));   // 怎么停由每条回话末尾说
   return seconds ? "放 " + mmss(seconds) + " 后停" + (total && seconds > total ? "(比曲子长,会接着从头放)" : "") : "放完就停(" + mmss(total) + ")";
 }
 function shuffled(a) {
@@ -41,9 +52,10 @@ function shuffled(a) {
 }
 function hintOf(x) { return { name: x.name, artist: String(x.artist || "").replace(/, /g, "/"), interval: x.interval || 0 }; }
 
-function createTool({ cfg, channel, library, playlists, sources }) {
+function createTool({ cfg, channel, library, playlists, sources, noise }) {
   const U = cfg.userWord || "TA";
   sources = sources || {};
+  const shelf = () => (noise ? noise.list() : []);
   const order = () => (cfg.sourcesOrder || ["qq", "netease"]).filter((n) => SRC[n] && sources[n] && sources[n].enabled());
   const srcLabel = (n) => SRC[n].label;
   const refOf = (n, t) => SRC[n].prefix + bareId(t.id || t.mid);
@@ -53,9 +65,34 @@ function createTool({ cfg, channel, library, playlists, sources }) {
     if (r && r.error === "stale") return "电话还连着,但" + U + "那边的播放端 " + r.seen_s + " 秒没动静了(多半锁屏或切走了),放不出去,什么都没做。";
     return null;
   }
-  function send(ctx, cmd) {
-    const r = channel.setMusic(ctx.callId, cmd);
+  function send(ctx, cmd, lane) {
+    const r = channel.setMusic(ctx.callId, cmd, lane);
     return fmtFail(r);
+  }
+  // 放第二轨之前:播放端得报过 bs(会放第二轨),不然如实说放不了
+  function bedGate(ctx, lane) {
+    if (lane !== "bed") return null;
+    const st = channel.status(ctx.callId);
+    const fail = fmtFail(st);
+    if (fail) return fail;
+    if (!st.bedCapable) return U + "那边的播放端是旧版,不会放第二轨(垫在底下那一轨),这次什么都没放。不写 layer 就是放在上面那一轨(会换掉正在放的)。";
+    return null;
+  }
+  const head = (lane) => (lane === "bed" ? "好了,垫在底下那一轨:" : "好了:");
+  const stopHint = (lane) => (lane === "bed" ? "要停用 action=stop 配 layer=bed(不写 layer 两轨都停)" : "要停用 action=stop");
+  // 另一轨还在响的话顺口说一句:放第二轨不会换掉上面的歌,反过来也一样
+  function otherLane(ctx, lane) {
+    const ls = channel.lanes(ctx.callId);
+    if (!ls) return "";
+    const o = lane === "bed" ? ls.main : ls.bed;
+    if (o.st !== "on" && o.st !== "ending") return "";
+    return lane === "bed" ? "上面" + o.name + "照常放,两轨一起响。" : "底下垫着的" + o.name + "照常垫着。";
+  }
+
+  function noiseText() {
+    const ns = shelf();
+    if (!ns.length) return "白噪音架子是空的(服务器上跑一次 npm run noise 就有雨、海浪、风、粉红噪音这些)。";
+    return "白噪音(垫在底下那一轨用,layer=bed;都是剪好的无缝循环段,一直绕着放听不出接缝):\n  " + ns.map((t) => t.title).join(" / ");
   }
 
   async function catalogText() {
@@ -68,18 +105,29 @@ function createTool({ cfg, channel, library, playlists, sources }) {
   }
 
   // ── 放曲库里的 ──
+  // 曲库 + 白噪音架子里找:底下那一轨先找白噪音架子,上面那一轨先找曲库。「曲库 / 全部」只指曲库
+  function findTrack(track, lane) {
+    const inShelf = () => { const h = resolveTrack(track, shelf()); return h && !h.all ? h : null; };
+    const inLib = () => resolveTrack(track, library.list());
+    return lane === "bed" ? inShelf() || inLib() : inLib() || inShelf();
+  }
+
   async function play(input, ctx) {
+    const lane = laneOf(input);
     const track = String(input.track || "").trim();
     if (!track) return "要放哪首?track 写曲名;不知道有什么先用 action=list。";
-    const hit = resolveTrack(track, library.list());
-    if (!hit) return "曲库里没有「" + track.slice(0, 40) + "」。" + (order().length ? "流行歌用 action=song(track 写「歌名 歌手」)。" : "") + "\n" + await catalogText();
-    const seconds = secondsOf(input), volume = clampVolume(input.volume);
+    const hit = findTrack(track, lane);
+    if (!hit) return (lane === "bed" ? "白噪音架子和曲库里都没有「" : "曲库里没有「") + track.slice(0, 40) + "」。" + (order().length ? "流行歌用 action=song(track 写「歌名 歌手」)。" : "") +
+      "\n" + await catalogText() + (lane === "bed" || shelf().length ? "\n" + noiseText() : "");
+    const gate = bedGate(ctx, lane);
+    if (gate) return gate;
+    const seconds = secondsOf(input, lane), volume = clampVolume(input.volume, lane);
     let total = 0;
     for (const t of hit.tracks) total += t.duration || await durationOf(t.file);
-    const fail = send(ctx, { action: "play", title: hit.title, seconds, volume, total, list: hit.tracks.map((t) => ({ title: t.title, url: t.url })) });
+    const fail = send(ctx, { action: "play", title: hit.title, seconds, volume, total, list: hit.tracks.map((t) => ({ title: t.title, url: t.url })) }, lane);
     if (fail) return fail;
-    return "好了:«" + hit.title + "»" + (hit.tracks.length > 1 ? "(" + hit.tracks.length + " 首连着放)" : "") + "," + howLongText(seconds, total, !!input.loop) +
-      "。" + U + "手机几秒内开始放。要停用 action=stop。";
+    return head(lane) + "«" + hit.title + "»" + (hit.tracks.length > 1 ? "(" + hit.tracks.length + " 首连着放)" : "") + "," + howLongText(seconds, total, loopOf(input, lane)) +
+      "。" + U + "手机几秒内开始放。" + otherLane(ctx, lane) + stopHint(lane) + "。";
   }
 
   // 在音源里找一首并下好:按 id 直接找,或者按「歌名 歌手」依次问各个音源
@@ -109,19 +157,20 @@ function createTool({ cfg, channel, library, playlists, sources }) {
   async function song(input, ctx) {
     const track = String(input.track || "").trim();
     if (!track) return "action=song 要写 track:「歌名 歌手」(比如 月亮代表我的心 邓丽君),或者 qq-… / ne-… 歌号。";
-    const fail0 = fmtFail(channel.status(ctx.callId));
+    const lane = laneOf(input);
+    const fail0 = fmtFail(channel.status(ctx.callId)) || bedGate(ctx, lane);
     if (fail0) return fail0;   // 不在电话里就不去音源那边找了
     const got = await fetchFromSources(track, input);
     if (!got.ok) return got.msg;
     const t = got.track;
-    const seconds = secondsOf(input), volume = clampVolume(input.volume);
+    const seconds = secondsOf(input, lane), volume = clampVolume(input.volume, lane);
     const total = t.duration || await durationOf(t.file);
-    const fail = send(ctx, { action: "play", title: t.title, seconds, volume, total, list: [{ title: t.title, url: t.url }] });
+    const fail = send(ctx, { action: "play", title: t.title, seconds, volume, total, list: [{ title: t.title, url: t.url }] }, lane);
     if (fail) return fail;
     const others = (got.others || []).length ? "。不是想要的那版的话,还有:" + got.others.map((o) => o.name + " - " + o.artist + " " + mmss(o.interval)).join(" / ") + "(track 写得更具体再点一次)" : "";
-    return "好了:" + srcLabel(got.src) + " «" + t.title + "»(歌号 " + refOf(got.src, t) + ")" + (got.cached ? "(缓存里就有)" : "") +
-      (got.alt ? "(原来那一版放不了,自动换了同一首的另一版)" : "") + "," + howLongText(seconds, total, !!input.loop) +
-      "。" + U + "手机几秒内开始放。要停用 action=stop" + others + "。";
+    return head(lane) + srcLabel(got.src) + " «" + t.title + "»(歌号 " + refOf(got.src, t) + ")" + (got.cached ? "(缓存里就有)" : "") +
+      (got.alt ? "(原来那一版放不了,自动换了同一首的另一版)" : "") + "," + howLongText(seconds, total, loopOf(input, lane)) +
+      "。" + U + "手机几秒内开始放。" + otherLane(ctx, lane) + stopHint(lane) + others + "。";
   }
 
   // 用户在音源里的歌单:按名字依次问各个音源
@@ -168,7 +217,8 @@ function createTool({ cfg, channel, library, playlists, sources }) {
   async function userPlaylistPlay(input, ctx) {
     const name = String(input.track || "").trim();
     if (!name) return "action=playlist 要写 track=歌单名(先用 action=playlists 看" + U + "有哪些)。";
-    const fail0 = fmtFail(channel.status(ctx.callId));
+    const lane = laneOf(input);
+    const fail0 = fmtFail(channel.status(ctx.callId)) || bedGate(ctx, lane);
     if (fail0) return fail0;
     const count = Math.max(1, Math.min(LIST_MAX, Math.round(Number(input.count) || 10)));
     const r = await findUserPlaylist(name, { limit: count, shuffle: !!input.shuffle, q: String(input.search || "").trim() }, input);
@@ -188,13 +238,13 @@ function createTool({ cfg, channel, library, playlists, sources }) {
     const list = songs.map((x, i) => ({ title: x.name + " - " + x.artist, url: i === 0 ? firstGot.track.url : s.urlFor(midOf(x)) }));
     let total = 0;
     for (const x of songs) total += x.interval || 0;
-    const seconds = secondsOf(input), volume = clampVolume(input.volume);
+    const seconds = secondsOf(input, lane), volume = clampVolume(input.volume, lane);
     const title = srcLabel(r.src) + "歌单「" + r.playlist.name + "」";
-    const fail = send(ctx, { action: "play", title, seconds, volume, total, list });
+    const fail = send(ctx, { action: "play", title, seconds, volume, total, list }, lane);
     if (fail) return fail;
-    return "好了:" + title + (input.shuffle ? "随机" : "按顺序") + "放 " + songs.length + " 首(" + mmss(total) + ")," + howLongText(seconds, total, !!input.loop) +
+    return head(lane) + title + (input.shuffle ? "随机" : "按顺序") + "放 " + songs.length + " 首(" + mmss(total) + ")," + howLongText(seconds, total, loopOf(input, lane)) +
       "。头一首是 «" + songs[0].name + " - " + songs[0].artist + "»," + U + "手机几秒内开始放;后面的边放边提前下好下一首,偶尔一首下不来会跳过。曲目:" +
-      songs.map((x) => x.name).join(" / ") + "。要停用 action=stop。";
+      songs.map((x) => x.name).join(" / ") + "。" + otherLane(ctx, lane) + stopHint(lane) + "。";
   }
 
   // ── 你自己的歌单 ──
@@ -209,7 +259,8 @@ function createTool({ cfg, channel, library, playlists, sources }) {
     const p = playlists.find(name);
     if (!p) return "没有叫「" + name.slice(0, 40) + "」的歌单。action=my_playlist 不带 track 看你有哪些。";
     if (input.search === "?") return "「" + p.name + "」" + p.items.length + " 首:\n" + p.items.map((x) => x.ref + "  " + x.title).join("\n");
-    const fail0 = fmtFail(channel.status(ctx.callId));
+    const lane = laneOf(input);
+    const fail0 = fmtFail(channel.status(ctx.callId)) || bedGate(ctx, lane);
     if (fail0) return fail0;
     if (!p.items.length) return "「" + p.name + "」是空的,先用 action=playlist_add 往里加歌。";
     const lib = library.list();
@@ -240,13 +291,13 @@ function createTool({ cfg, channel, library, playlists, sources }) {
     const list = items.map((x, i) => ({ title: x.title, url: i === 0 ? firstUrl : x.kind === "lib" ? x.t.url : sources[x.kind].urlFor(x.id) }));
     let total = firstDur;
     for (const x of items.slice(1)) total += x.kind === "lib" ? (x.t.duration || await durationOf(x.t.file)) : 240;   // 没下的按 4 分钟估,只用来报「还剩多久」
-    const seconds = secondsOf(input), volume = clampVolume(input.volume);
+    const seconds = secondsOf(input, lane), volume = clampVolume(input.volume, lane);
     const title = "你的歌单「" + p.name + "」";
-    const fail = send(ctx, { action: "play", title, seconds, volume, total, list });
+    const fail = send(ctx, { action: "play", title, seconds, volume, total, list }, lane);
     if (fail) return fail;
-    return "好了:" + title + (input.shuffle ? "随机" : "按顺序") + "放 " + items.length + " 首," + howLongText(seconds, total, !!input.loop) +
+    return head(lane) + title + (input.shuffle ? "随机" : "按顺序") + "放 " + items.length + " 首," + howLongText(seconds, total, loopOf(input, lane)) +
       "。头一首 «" + list[0].title + "»," + U + "手机几秒内开始放;后面的边放边提前下。" + (skipped ? "有 " + skipped + " 首现在放不了,跳过了。" : "") +
-      "曲目:" + items.map((x) => x.title).join(" / ") + "。";
+      "曲目:" + items.map((x) => x.title).join(" / ") + "。" + otherLane(ctx, lane) + stopHint(lane) + "。";
   }
 
   async function playlistAdd(input) {
@@ -317,20 +368,33 @@ function createTool({ cfg, channel, library, playlists, sources }) {
       "\n收进曲库:action=add,url 写 download:文件名,title、license 照写。";
   }
 
-  function stop(ctx) {
+  // layer=bed 只停底下;layer=main 只停上面;不写 = 两轨都停(底下那轨从没放过就只停上面,回话和以前一样)
+  function stop(input, ctx) {
     const st = channel.status(ctx.callId);
     const fail = fmtFail(st);
     if (fail) return fail;
-    const herStopped = st.page && st.music && st.page.seq === st.music.seq && st.page.state === "her";
-    const wasPlaying = st.music && st.music.action === "play" && !(st.page && st.page.seq === st.music.seq && st.page.state !== "playing");
-    const f2 = send(ctx, { action: "stop" });
-    if (f2) return f2;
-    if (herStopped) return U + "那边已经自己停了。";
-    return wasPlaying ? "停了," + U + "手机几秒内收到。" : "电话里本来就没在放(停的指令也发了)。";
+    const herStopped = (m, pg) => !!(pg && m && pg.seq === m.seq && pg.state === "her");
+    const wasPlaying = (m, pg) => !!(m && m.action === "play" && !(pg && pg.seq === m.seq && pg.state !== "playing"));
+    const only = input.layer ? laneOf(input) : null;
+    const doMain = only !== "bed", doBed = only === "bed" || (!only && !!st.bed);
+    if (doBed && !st.bed) return "底下那一轨本来就没放过。";
+    const mainP = doMain && wasPlaying(st.music, st.page), bedP = doBed && wasPlaying(st.bed, st.bedPage);
+    const mainHer = doMain && herStopped(st.music, st.page), bedHer = doBed && herStopped(st.bed, st.bedPage);
+    if (doMain) { const f2 = send(ctx, { action: "stop" }, "main"); if (f2) return f2; }
+    if (doBed) { const f3 = send(ctx, { action: "stop" }, "bed"); if (f3) return f3; }
+    if (doBed && !doMain) {
+      if (bedHer) return U + "那边已经自己把底下那一轨停了。";
+      return bedP ? "底下那一轨停了," + U + "手机几秒内收到。" : "底下那一轨本来就没在放(停的指令也发了)。";
+    }
+    if (mainP && bedP) return "两轨都停了(上面的歌和底下垫着的)," + U + "手机几秒内收到。";
+    if (bedP) return "底下垫着的停了," + U + "手机几秒内收到。" + (mainHer ? "上面的歌" + U + "那边早就自己停了。" : "");
+    if (mainP) return "停了," + U + "手机几秒内收到。";
+    if (mainHer || bedHer) return U + "那边已经自己停了。";
+    return "电话里本来就没在放(停的指令也发了)。";
   }
 
   async function listAll() {
-    const parts = [await catalogText()];
+    const parts = [await catalogText(), noiseText()];
     for (const n of order()) {
       const c = sources[n].listCached ? sources[n].listCached() : [];
       parts.push(srcLabel(n) + ":开着,任何歌都能用 action=song 点" + (c.length ? ";缓存里已经有:" + c.slice(0, 20).map((t) => t.title).join(" / ") + (c.length > 20 ? " 等 " + c.length + " 首" : "") : "") + "。");
@@ -360,7 +424,7 @@ function createTool({ cfg, channel, library, playlists, sources }) {
         case "my_playlist": return await myPlaylist(input, ctx);
         case "playlist_add": return await playlistAdd(input);
         case "playlist_remove": return await playlistRemove(input);
-        case "stop": return stop(ctx);
+        case "stop": return stop(input, ctx);
         case "status": return statusText(ctx);
         case "list": return await listAll();
         case "add": return await add(input);
@@ -396,6 +460,11 @@ function createTool({ cfg, channel, library, playlists, sources }) {
     }
     lines.push("你自己的歌单:action=playlist_add 配 playlist=歌单名、track=要加的歌(曲库曲名" + (srcs.length ? "、歌号或「歌名 歌手」" : "") + "),没有这个歌单就新建;action=playlist_remove 删一首(不写 track 删整张);action=my_playlist 不带 track 列出来,带 track=歌单名放进电话。");
     lines.push("循环:play / song / playlist / my_playlist 都可以加 loop=true,单曲或整张单一直绕着放,直到 stop(最多 8 小时;配 seconds 就放那么久)。");
+    const ns = shelf();
+    lines.push("两轨:平时放的都在上面那一轨;加 layer=bed 放进垫在底下的第二轨,和上面的歌同时响,不会换掉上面的。底下那一轨" +
+      (ns.length ? "多半垫白噪音(" + ns.slice(0, 6).map((t) => t.title).join("、") + (ns.length > 6 ? "…共 " + ns.length + " 种,action=list 看全部" : "") + "),play 配 track 写名字;也可以垫曲库里的或另一首歌(" : "可以垫曲库里的或另一首歌(") +
+      "play / song / playlist / my_playlist 都能加 layer=bed)。底下那一轨默认循环(最多 8 小时,loop=false 只放一遍)、音量 0.4,有人说话只轻轻压低。" +
+      "action=stop 配 layer=bed 只停底下,不写 layer 两轨都停。" + U + "的播放端是旧版、放不了第二轨时会直接告诉你。");
     lines.push("没在打电话就直接告诉你,什么都不做。放着的时候你照常说话,音乐会自动压低垫在你声音底下;" + U + "一开口也会压低;" + U + "说「暂停」「继续」「停」或点屏幕上的按钮都行。");
     return lines.join("");
   }
@@ -405,9 +474,10 @@ function createTool({ cfg, channel, library, playlists, sources }) {
       action: { type: "string", enum: actions(), description: "要做什么。不给:有 track 就是 play,没有就是 list" },
       track: { type: "string", description: "play:曲名或「曲库」;" + (srcs ? "song:「歌名 歌手」或歌号;playlists / playlist:" + U + "的歌单名;" : "") + "my_playlist:你的歌单名;playlist_add / playlist_remove:要加 / 删的那首;remove:要删的曲名" },
       playlist: { type: "string", description: "playlist_add / playlist_remove 用:你的歌单名" },
-      loop: { type: "boolean", description: "循环:一直绕着放,直到 stop(最多 8 小时;配 seconds 就放那么久)" },
+      layer: { type: "string", enum: ["main", "bed"], description: "放在哪一轨:main = 上面那一轨(默认,平时放歌);bed = 垫在底下的第二轨(白噪音之类,和上面的歌同时响;默认循环、音量 0.4)。stop 配 layer 只停那一轨,不写两轨都停" },
+      loop: { type: "boolean", description: "循环:一直绕着放,直到 stop(最多 8 小时;配 seconds 就放那么久)。layer=bed 默认就循环,写 false 只放一遍" },
       seconds: { type: "integer", minimum: 1, maximum: LOOP_MAX, description: "放多久(秒)。不给就放完;不循环最多 3600" },
-      volume: { type: "number", minimum: 0.1, maximum: 1, description: "多响,0.1~1,默认 0.6" },
+      volume: { type: "number", minimum: 0.1, maximum: 1, description: "多响,0.1~1,默认 0.6;底下那一轨默认 0.4" },
       shuffle: { type: "boolean", description: "随机顺序" },
       count: { type: "integer", minimum: 1, maximum: LIST_MAX, description: "playlist / my_playlist 用:放几首" },
       search: { type: "string", description: "playlists / playlist 用:只要歌名或歌手含这个的" },
@@ -425,7 +495,7 @@ function createTool({ cfg, channel, library, playlists, sources }) {
     return { name: "phone_music", description: description(), input_schema: inputSchema() };
   }
 
-  return { handle, definition, description, inputSchema, actions, _test: { secondsOf, clampVolume } };
+  return { handle, definition, description, inputSchema, actions, _test: { secondsOf, clampVolume, laneOf } };
 }
 
 module.exports = { createTool, LOOP_MAX, MAX_SECONDS };
